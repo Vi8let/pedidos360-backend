@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS auditoria_inventario (
     procesado_en TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     CONSTRAINT uk_auditoria_inventario_evento_id UNIQUE (evento_id)
 );
-
 -- Tabla de Historico de Bajas (eliminaciones con snapshot completo)
 CREATE TABLE IF NOT EXISTS historico_bajas (
     id BIGSERIAL PRIMARY KEY,
@@ -55,13 +54,20 @@ CREATE TABLE IF NOT EXISTS auditoria_seguridad (
     CONSTRAINT uk_auditoria_seguridad_evento_id UNIQUE (evento_id)
 );
 
--- Tabla de Registro de Mensajes Fallidos / DLQ
-CREATE TABLE IF NOT EXISTS rabbit_mensajes_fallidos (
+-- Tabla de Auditoria de Streaming de Ordenes (Apache Kafka - Topico 2)
+CREATE TABLE IF NOT EXISTS auditoria_ordenes_kafka (
     id BIGSERIAL PRIMARY KEY,
-    cola_origen VARCHAR(100) NOT NULL,
-    routing_key VARCHAR(150),
-    exchange VARCHAR(150),
-    payload TEXT,
-    motivo_error TEXT,
-    fecha_fallo TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+    evento_id UUID NOT NULL,
+    tipo_operacion VARCHAR(100) NOT NULL,
+    pedido_id BIGINT,
+    producto VARCHAR(255),
+    cantidad INTEGER,
+    stock INTEGER,
+    estado VARCHAR(50),
+    image_url TEXT,
+    usuario_sub VARCHAR(100),
+    usuario_email VARCHAR(255),
+    fecha_evento TIMESTAMP WITH TIME ZONE,
+    ingestado_en TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    CONSTRAINT uk_auditoria_ordenes_kafka_evento UNIQUE (evento_id)
 );

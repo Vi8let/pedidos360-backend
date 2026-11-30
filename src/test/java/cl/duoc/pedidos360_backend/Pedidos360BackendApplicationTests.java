@@ -8,11 +8,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import org.apache.kafka.clients.admin.AdminClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(
@@ -26,7 +28,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
                 "spring.datasource.password=",
                 "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect",
                 "spring.jpa.hibernate.ddl-auto=create-drop",
-                "spring.rabbitmq.dynamic=false"
+                "spring.rabbitmq.dynamic=false",
+                "spring.kafka.admin.auto-create=false"
         })
 class Pedidos360BackendApplicationTests {
 
@@ -35,6 +38,12 @@ class Pedidos360BackendApplicationTests {
 
     @MockitoBean
     private AmqpAdmin amqpAdmin;
+
+    @MockitoBean
+    private AdminClient kafkaAdminClient;
+
+    @MockitoBean
+    private KafkaAdmin kafkaAdmin;
 
     @LocalServerPort
     private int port;

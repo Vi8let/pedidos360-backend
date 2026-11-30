@@ -1,5 +1,6 @@
 package cl.duoc.pedidos360_backend.admin.service;
 
+import cl.duoc.pedidos360_backend.admin.dto.CrearBindingRequest;
 import cl.duoc.pedidos360_backend.admin.dto.CrearColaRequest;
 import cl.duoc.pedidos360_backend.admin.dto.CrearExchangeRequest;
 import java.util.Properties;
@@ -7,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.AmqpAdmin;
+import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.Exchange;
 import org.springframework.amqp.core.FanoutExchange;
@@ -138,6 +140,56 @@ public class RabbitAdminService {
     public boolean eliminarExchange(String nombre) {
         log.info("[RABBIT ADMIN SERVICE] Solicitud para eliminar exchange: '{}'", nombre);
         return amqpAdmin.deleteExchange(nombre);
+    }
+
+    /**
+     * Declara un binding entre una cola o exchange destino y un exchange origen.
+     *
+     * @param request Datos del binding a declarar
+     */
+    public void crearBinding(CrearBindingRequest request) {
+        log.info("[RABBIT ADMIN SERVICE] Declarando binding: destino='{}' ({}), exchange='{}', routingKey='{}'",
+                request.getDestination(), request.getDestinationType(), request.getExchange(), request.getRoutingKey());
+
+        Binding.DestinationType destType = request.getDestinationType() == CrearBindingRequest.DestinationType.EXCHANGE
+                ? Binding.DestinationType.EXCHANGE
+                : Binding.DestinationType.QUEUE;
+
+        Binding binding = new Binding(
+                request.getDestination(),
+                destType,
+                request.getExchange(),
+                request.getRoutingKey(),
+                request.getArguments()
+        );
+
+        amqpAdmin.declareBinding(binding);
+        log.info("[RABBIT ADMIN SERVICE] Binding declarado exitosamente en RabbitMQ.");
+    }
+
+    /**
+     * Elimina un binding existente en RabbitMQ.
+     *
+     * @param request Datos del binding a remover
+     */
+    public void eliminarBinding(CrearBindingRequest request) {
+        log.info("[RABBIT ADMIN SERVICE] Eliminando binding: destino='{}' ({}), exchange='{}', routingKey='{}'",
+                request.getDestination(), request.getDestinationType(), request.getExchange(), request.getRoutingKey());
+
+        Binding.DestinationType destType = request.getDestinationType() == CrearBindingRequest.DestinationType.EXCHANGE
+                ? Binding.DestinationType.EXCHANGE
+                : Binding.DestinationType.QUEUE;
+
+        Binding binding = new Binding(
+                request.getDestination(),
+                destType,
+                request.getExchange(),
+                request.getRoutingKey(),
+                request.getArguments()
+        );
+
+        amqpAdmin.removeBinding(binding);
+        log.info("[RABBIT ADMIN SERVICE] Binding eliminado con éxito de RabbitMQ.");
     }
 }
 

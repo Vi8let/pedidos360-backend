@@ -1,9 +1,11 @@
 package cl.duoc.pedidos360_backend.service;
 
 import cl.duoc.pedidos360_backend.model.OutboxEvento;
+import cl.duoc.pedidos360_backend.model.OutboxDestino;
 import cl.duoc.pedidos360_backend.repository.OutboxEventoRepository;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.data.domain.PageRequest;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,7 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class OutboxPublisherWorker {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxPublisherWorker.class);
-    private static final int MAX_REINTENTOS = 5;
+    private static final int UMBRAL_LOG_ERROR = 5;
+    private static final long MAX_ESPERA_REINTENTO_SEGUNDOS = 300;
 
     private final OutboxEventoRepository outboxRepository;
     private final RabbitTemplate rabbitTemplate;
@@ -44,7 +47,8 @@ public class OutboxPublisherWorker {
     @Scheduled(fixedDelay = 5000)
     @Transactional
     public void procesarEventosPendientes() {
-        List<OutboxEvento> pendientes = outboxRepository.findTop50ByEstadoOrderByCreadoEnAsc("PENDIENTE");
+        List<OutboxEvento> pendientes = outboxRepository.buscarPendientesParaPublicar(
+                "PENDIENTE", OutboxDestino.RABBIT, Instant.now(), PageRequest.of(0, 50));
 
         if (pendientes.isEmpty()) {
             return;
@@ -101,6 +105,7 @@ public class OutboxPublisherWorker {
             if (confirmado) {
                 evento.setEstado("PUBLICADO");
                 evento.setProcesadoEn(Instant.now());
+                evento.setProximoIntentoEn(null);
                 evento.setUltimoError(null);
                 outboxRepository.save(evento);
 
@@ -118,15 +123,24 @@ public class OutboxPublisherWorker {
         evento.setReintentos(nuevosReintentos);
         evento.setUltimoError(mensajeError);
 
-        if (nuevosReintentos >= MAX_REINTENTOS) {
-            evento.setEstado("FALLIDO");
-            log.error("[OUTBOX WORKER] Evento [{}] alcanzo el maximo de {} reintentos. Marcado como FALLIDO. Causa: {}",
-                    evento.getId(), MAX_REINTENTOS, mensajeError);
+        long esperaSegundos = calcularEsperaReintento(nuevosReintentos);
+        evento.setProximoIntentoEn(Instant.now().plusSeconds(esperaSegundos));
+
+        if (nuevosReintentos >= UMBRAL_LOG_ERROR) {
+            // No pasar a FALLIDO: el worker debe reintentar automáticamente cuando
+            // el broker vuelva, aunque la interrupción supere varios ciclos.
+            log.error("[OUTBOX WORKER] Evento [{}] continúa PENDIENTE tras {} intentos; próximo intento en {} s. Causa: {}",
+                    evento.getId(), nuevosReintentos, esperaSegundos, mensajeError);
         } else {
-            log.warn("[OUTBOX WORKER] Falla al publicar evento [{}] (intento {}/{}). Causa: {}",
-                    evento.getId(), nuevosReintentos, MAX_REINTENTOS, mensajeError);
+            log.warn("[OUTBOX WORKER] Falla al publicar evento [{}] (intento {}). Próximo intento en {} s. Causa: {}",
+                    evento.getId(), nuevosReintentos, esperaSegundos, mensajeError);
         }
 
         outboxRepository.save(evento);
+    }
+
+    private long calcularEsperaReintento(int intentos) {
+        int exponente = Math.min(Math.max(intentos - 1, 0), 6);
+        return Math.min(5L * (1L << exponente), MAX_ESPERA_REINTENTO_SEGUNDOS);
     }
 }

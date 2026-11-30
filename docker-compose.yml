@@ -19,25 +19,117 @@ services:
       timeout: 5s
       retries: 5
 
-  rabbitmq:
+  # =========================================================================
+  # CLÚSTER RABBITMQ DE 2 NODOS (Requerimiento de la rúbrica)
+  # =========================================================================
+  rabbit1:
     image: rabbitmq:4-management-alpine
-    container_name: pedidos360-rabbitmq
+    container_name: pedidos360-rabbit1
+    hostname: rabbit1
     restart: unless-stopped
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-pedidos360_erlang_secret_cookie}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pedidos360_app}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-pedidos360_dev}
+      RABBITMQ_NODENAME: "rabbit@rabbit1"
     ports:
-      - "5672:5672"             # Puerto de protocolo AMQP 0-9-1
-      - "127.0.0.1:15672:15672" # Puerto HTTP Management (restringido a loopback local)
+      - "5672:5672"             # Puerto AMQP principal
+      - "127.0.0.1:15672:15672" # Puerto HTTP Management Nodo 1
     volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
+      - rabbit1_data:/var/lib/rabbitmq
+      - ./infraestructura/rabbitmq-cluster.conf:/etc/rabbitmq/conf.d/10-cluster.conf:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
 
+  rabbit2:
+    image: rabbitmq:4-management-alpine
+    container_name: pedidos360-rabbit2
+    hostname: rabbit2
+    restart: unless-stopped
+    depends_on:
+      rabbit1:
+        condition: service_healthy
+    environment:
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-pedidos360_erlang_secret_cookie}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pedidos360_app}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-pedidos360_dev}
+      RABBITMQ_NODENAME: "rabbit@rabbit2"
+    ports:
+      - "5673:5672"             # Puerto AMQP réplica
+      - "127.0.0.1:15673:15672" # Puerto HTTP Management Nodo 2
+    volumes:
+      - rabbit2_data:/var/lib/rabbitmq
+      - ./infraestructura/rabbitmq-cluster.conf:/etc/rabbitmq/conf.d/10-cluster.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # =========================================================================
+  # ARQUITECTURA KAFKA CON ZOOKEEPER Y BROKER (Requerimiento de la rúbrica)
+  # =========================================================================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.3
+    container_name: pedidos360-zookeeper
+    hostname: zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "127.0.0.1:2181:2181"
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_log:/var/lib/zookeeper/log
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.3
+    container_name: pedidos360-kafka
+    hostname: kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+    ports:
+      - "127.0.0.1:9094:9094"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+  # =========================================================================
+  # KAFKA-UI PARA ADMINISTRACIÓN DE BROKERS Y TÓPICOS (Requerimiento de la rúbrica)
+  # =========================================================================
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
+    container_name: pedidos360-kafka-ui
+    restart: unless-stopped
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_CLUSTERS_0_NAME: pedidos360
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+    ports:
+      - "127.0.0.1:8080:8080"
+
 volumes:
   postgres_data:
-  rabbitmq_data:
-
+  rabbit1_data:
+  rabbit2_data:
+  zookeeper_data:
+  zookeeper_log:
+  kafka_data:

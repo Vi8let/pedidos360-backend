@@ -1,8 +1,12 @@
 package cl.duoc.pedidos360_backend.service;
 
 import cl.duoc.pedidos360_backend.config.RabbitNames;
+import cl.duoc.pedidos360_backend.config.KafkaNames;
+import cl.duoc.pedidos360_backend.dto.AlertaSeguridadKafkaDTO;
 import cl.duoc.pedidos360_backend.dto.AuditoriaEventoDTO;
+import cl.duoc.pedidos360_backend.dto.PedidoEventoKafkaDTO;
 import cl.duoc.pedidos360_backend.model.OutboxEvento;
+import cl.duoc.pedidos360_backend.model.OutboxDestino;
 import cl.duoc.pedidos360_backend.model.Pedido;
 import cl.duoc.pedidos360_backend.repository.OutboxEventoRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -19,9 +23,10 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Servicio encargado de gestionar el patron Transactional Outbox.
- * Registra los eventos de auditoria dentro de la misma transaccion ACID
- * de la operacion de inventario, garantizando entrega At-Least-Once.
+ * Servicio encargado de gestionar el patrón Transactional Outbox.
+ * Registra los eventos de auditoría dentro de la misma transacción ACID
+ * de la operación de inventario, garantizando entrega At-Least-Once tanto
+ * hacia RabbitMQ (colas de auditoría) como hacia Apache Kafka (streaming y alertas).
  */
 @Service
 public class OutboxService {
@@ -37,17 +42,20 @@ public class OutboxService {
     }
 
     /**
-     * Registra un evento de inventario (creacion o modificacion) en la tabla Outbox.
-     * Participa en la transaccion activa del metodo llamador (MANDATORY o REQUIRED).
+     * Registra un evento de inventario (creación o modificación) en la tabla Outbox
+     * tanto para RabbitMQ como para el streaming de órdenes en Kafka.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void registrarEventoInventario(Pedido pedido, String accion, String routingKey) {
-        UUID eventoId = UUID.randomUUID();
+        UUID eventoIdRabbit = UUID.randomUUID();
+        UUID eventoIdKafka = UUID.randomUUID();
         String usuarioSub = obtenerUsuarioSubActual();
         String usuarioEmail = obtenerUsuarioEmailActual();
+        String now = Instant.now().toString();
 
-        AuditoriaEventoDTO dto = new AuditoriaEventoDTO(
-                eventoId,
+        // 1. Destino RabbitMQ (Auditoría de inventario tradicional)
+        AuditoriaEventoDTO rabbitDto = new AuditoriaEventoDTO(
+                eventoIdRabbit,
                 routingKey,
                 accion,
                 pedido.getId(),
@@ -58,31 +66,59 @@ public class OutboxService {
                 pedido.getImageUrl(),
                 usuarioSub,
                 usuarioEmail,
-                Instant.now().toString()
+                now
         );
-
         guardarEnOutbox(
+                eventoIdRabbit,
                 "PRODUCTO",
                 String.valueOf(pedido.getId()),
                 routingKey,
                 RabbitNames.TOPIC_EXCHANGE,
                 routingKey,
-                dto
+                rabbitDto,
+                OutboxDestino.RABBIT
+        );
+
+        // 2. Destino Apache Kafka (Streaming de órdenes en tiempo real - Indicadores 1, 2, 4)
+        PedidoEventoKafkaDTO kafkaDto = new PedidoEventoKafkaDTO(
+                eventoIdKafka,
+                accion,
+                pedido.getId(),
+                pedido.getProducto(),
+                pedido.getCantidad(),
+                pedido.getStock(),
+                pedido.getEstado(),
+                pedido.getImageUrl(),
+                usuarioSub,
+                usuarioEmail,
+                now
+        );
+        guardarEnOutbox(
+                eventoIdKafka,
+                "PRODUCTO",
+                String.valueOf(pedido.getId()),
+                accion,
+                KafkaNames.TOPIC_ORDENES,
+                routingKey,
+                kafkaDto,
+                OutboxDestino.KAFKA
         );
     }
 
     /**
-     * Registra el evento de baja/eliminacion preservando la instantanea completa
-     * del producto antes de que sea eliminado fisicamente de la tabla 'pedidos'.
+     * Registra el evento de baja/eliminación en Outbox para RabbitMQ y Kafka.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void registrarEventoEliminacion(Pedido pedidoSnapshot) {
-        UUID eventoId = UUID.randomUUID();
+        UUID eventoIdRabbit = UUID.randomUUID();
+        UUID eventoIdKafka = UUID.randomUUID();
         String usuarioSub = obtenerUsuarioSubActual();
         String usuarioEmail = obtenerUsuarioEmailActual();
+        String now = Instant.now().toString();
 
-        AuditoriaEventoDTO dto = new AuditoriaEventoDTO(
-                eventoId,
+        // 1. Destino RabbitMQ
+        AuditoriaEventoDTO rabbitDto = new AuditoriaEventoDTO(
+                eventoIdRabbit,
                 RabbitNames.RK_PRODUCTO_ELIMINADO,
                 "ELIMINACION",
                 pedidoSnapshot.getId(),
@@ -93,60 +129,79 @@ public class OutboxService {
                 pedidoSnapshot.getImageUrl(),
                 usuarioSub,
                 usuarioEmail,
-                Instant.now().toString()
+                now
         );
-
         guardarEnOutbox(
+                eventoIdRabbit,
                 "PRODUCTO",
                 String.valueOf(pedidoSnapshot.getId()),
                 RabbitNames.RK_PRODUCTO_ELIMINADO,
                 RabbitNames.TOPIC_EXCHANGE,
                 RabbitNames.RK_PRODUCTO_ELIMINADO,
-                dto
+                rabbitDto,
+                OutboxDestino.RABBIT
+        );
+
+        // 2. Destino Apache Kafka (Streaming de bajas / eliminaciones)
+        PedidoEventoKafkaDTO kafkaDto = new PedidoEventoKafkaDTO(
+                eventoIdKafka,
+                "ELIMINACION",
+                pedidoSnapshot.getId(),
+                pedidoSnapshot.getProducto(),
+                pedidoSnapshot.getCantidad(),
+                pedidoSnapshot.getStock(),
+                pedidoSnapshot.getEstado(),
+                pedidoSnapshot.getImageUrl(),
+                usuarioSub,
+                usuarioEmail,
+                now
+        );
+        guardarEnOutbox(
+                eventoIdKafka,
+                "PRODUCTO",
+                String.valueOf(pedidoSnapshot.getId()),
+                "ELIMINACION",
+                KafkaNames.TOPIC_ORDENES,
+                RabbitNames.RK_PRODUCTO_ELIMINADO,
+                kafkaDto,
+                OutboxDestino.KAFKA
         );
     }
 
     /**
-     * Registra una alerta de seguridad (por ejemplo HTTP 403 Forbidden por intento de mutación no autorizada)
-     * en el Direct Exchange 'pedidos.seguridad.direct' con routing key 'seguridad.acceso_denegado'.
-     * Utiliza REQUIRES_NEW para garantizar persistencia independiente de la transacción HTTP.
+     * Registra alertas 403 en Kafka (tópico de seguridad), independiente de la transacción HTTP.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void registrarAlertaSeguridad(String usuarioSub, String usuarioEmail, String ruta, String metodo, String motivo) {
         UUID eventoId = UUID.randomUUID();
+        String now = Instant.now().toString();
 
-        java.util.Map<String, Object> payloadMap = new java.util.LinkedHashMap<>();
-        payloadMap.put("eventoId", eventoId.toString());
-        payloadMap.put("tipoEvento", "ALERTA_ACCESO_DENEGADO");
-        payloadMap.put("usuarioSub", usuarioSub != null ? usuarioSub : "ANONYMOUS");
-        if (usuarioEmail != null) {
-            payloadMap.put("usuarioEmail", usuarioEmail);
-        }
-        payloadMap.put("ruta", ruta);
-        payloadMap.put("metodo", metodo);
-        payloadMap.put("motivo", motivo);
-        payloadMap.put("fechaEvento", Instant.now().toString());
+        AlertaSeguridadKafkaDTO alertaDto = new AlertaSeguridadKafkaDTO(
+                eventoId,
+                "ALERTA_ACCESO_DENEGADO",
+                usuarioSub != null ? usuarioSub : "ANONYMOUS",
+                usuarioEmail,
+                ruta,
+                metodo,
+                motivo,
+                now
+        );
 
-        try {
-            String jsonPayload = objectMapper.writeValueAsString(payloadMap);
-            OutboxEvento outboxEvento = new OutboxEvento(
-                    "SEGURIDAD",
-                    usuarioSub != null ? usuarioSub : "ANONYMOUS",
-                    "ALERTA_ACCESO_DENEGADO",
-                    RabbitNames.DIRECT_EXCHANGE,
-                    RabbitNames.RK_SEGURIDAD,
-                    jsonPayload
-            );
-            outboxEvento.setId(eventoId);
-            outboxRepository.save(outboxEvento);
-            log.info("[OUTBOX] Alerta de seguridad registrada en outbox para usuario '{}'. ID: {}", usuarioSub, eventoId);
-        } catch (JsonProcessingException e) {
-            log.error("[OUTBOX] Error al serializar alerta de seguridad a JSON: {}", e.getMessage(), e);
-        }
+        guardarEnOutbox(
+                eventoId,
+                "SEGURIDAD",
+                usuarioSub != null ? usuarioSub : "ANONYMOUS",
+                "ALERTA_ACCESO_DENEGADO",
+                KafkaNames.TOPIC_SEGURIDAD,
+                RabbitNames.RK_SEGURIDAD,
+                alertaDto,
+                OutboxDestino.KAFKA
+        );
     }
 
-    private void guardarEnOutbox(String aggregateType, String aggregateId, String tipoEvento,
-                                String exchange, String routingKey, AuditoriaEventoDTO dto) {
+    private void guardarEnOutbox(UUID eventoId, String aggregateType, String aggregateId, String tipoEvento,
+                                 String exchange, String routingKey, Object dto,
+                                 OutboxDestino destino) {
         try {
             String jsonPayload = objectMapper.writeValueAsString(dto);
             OutboxEvento outboxEvento = new OutboxEvento(
@@ -157,12 +212,12 @@ public class OutboxService {
                     routingKey,
                     jsonPayload
             );
-            // Asegura que el ID coincida con el eventoId para trazabilidad exacta
-            outboxEvento.setId(dto.getEventoId());
+            outboxEvento.setId(eventoId);
+            outboxEvento.setDestino(destino);
             outboxRepository.save(outboxEvento);
-            log.info("[OUTBOX] Evento '{}' registrado exitosamente en base de datos. ID: {}", tipoEvento, dto.getEventoId());
+            log.info("[OUTBOX] Evento '{}' registrado para destino '{}' con ID: {}", tipoEvento, destino, eventoId);
         } catch (JsonProcessingException e) {
-            log.error("[OUTBOX] Error al serializar payload de auditoria a JSON: {}", e.getMessage(), e);
+            log.error("[OUTBOX] Error al serializar payload de auditoría a JSON: {}", e.getMessage(), e);
             throw new RuntimeException("Error al serializar evento outbox", e);
         }
     }

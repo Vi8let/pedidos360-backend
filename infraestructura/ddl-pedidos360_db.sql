@@ -20,13 +20,22 @@ CREATE TABLE IF NOT EXISTS outbox_eventos (
     aggregate_type VARCHAR(100) NOT NULL,
     aggregate_id VARCHAR(100) NOT NULL,
     tipo_evento VARCHAR(100) NOT NULL,
+    destino VARCHAR(20) NOT NULL DEFAULT 'RABBIT',
     exchange VARCHAR(150) NOT NULL,
     routing_key VARCHAR(150) NOT NULL,
     payload TEXT NOT NULL,
     estado VARCHAR(50) NOT NULL DEFAULT 'PENDIENTE',
     reintentos INTEGER NOT NULL DEFAULT 0,
     creado_en TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    publicado_en TIMESTAMP WITH TIME ZONE
+    publicado_en TIMESTAMP WITH TIME ZONE,
+    proximo_intento_en TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
+ALTER TABLE outbox_eventos
+    ADD COLUMN IF NOT EXISTS destino VARCHAR(20) NOT NULL DEFAULT 'RABBIT';
+
+ALTER TABLE outbox_eventos
+    ADD COLUMN IF NOT EXISTS proximo_intento_en TIMESTAMP WITH TIME ZONE DEFAULT NOW();
+
 CREATE INDEX IF NOT EXISTS idx_outbox_estado_creado ON outbox_eventos(estado, creado_en ASC);
+CREATE INDEX IF NOT EXISTS idx_outbox_proximo_intento ON outbox_eventos(estado, destino, proximo_intento_en, creado_en ASC);

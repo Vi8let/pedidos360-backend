@@ -2,6 +2,8 @@ package cl.duoc.pedidos360_backend.model;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
@@ -29,6 +31,10 @@ public class OutboxEvento {
     @Column(name = "tipo_evento", length = 100, nullable = false)
     private String tipoEvento;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "destino", length = 20, nullable = false, columnDefinition = "varchar(20) default 'RABBIT'")
+    private OutboxDestino destino = OutboxDestino.RABBIT;
+
     @Column(name = "exchange", length = 100, nullable = false)
     private String exchange;
 
@@ -39,7 +45,7 @@ public class OutboxEvento {
     private String payload;
 
     @Column(name = "estado", length = 20, nullable = false)
-    private String estado; // PENDIENTE, PUBLICADO, FALLIDO
+    private String estado; // PENDIENTE, PUBLICADO (FALLIDO es histórico; los workers siguen reintentando)
 
     @Column(name = "reintentos", nullable = false)
     private int reintentos;
@@ -53,11 +59,15 @@ public class OutboxEvento {
     @Column(name = "procesado_en")
     private Instant procesadoEn;
 
+    @Column(name = "proximo_intento_en")
+    private Instant proximoIntentoEn;
+
     public OutboxEvento() {
         this.id = UUID.randomUUID();
         this.creadoEn = Instant.now();
         this.estado = "PENDIENTE";
         this.reintentos = 0;
+        this.proximoIntentoEn = Instant.now();
     }
 
     public OutboxEvento(String aggregateType, String aggregateId, String tipoEvento,
@@ -72,6 +82,7 @@ public class OutboxEvento {
         this.estado = "PENDIENTE";
         this.reintentos = 0;
         this.creadoEn = Instant.now();
+        this.proximoIntentoEn = this.creadoEn;
     }
 
     // Getters y Setters
@@ -106,6 +117,14 @@ public class OutboxEvento {
 
     public void setTipoEvento(String tipoEvento) {
         this.tipoEvento = tipoEvento;
+    }
+
+    public OutboxDestino getDestino() {
+        return destino;
+    }
+
+    public void setDestino(OutboxDestino destino) {
+        this.destino = destino;
     }
 
     public String getExchange() {
@@ -170,6 +189,14 @@ public class OutboxEvento {
 
     public void setProcesadoEn(Instant procesadoEn) {
         this.procesadoEn = procesadoEn;
+    }
+
+    public Instant getProximoIntentoEn() {
+        return proximoIntentoEn;
+    }
+
+    public void setProximoIntentoEn(Instant proximoIntentoEn) {
+        this.proximoIntentoEn = proximoIntentoEn;
     }
 }
 

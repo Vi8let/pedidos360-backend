@@ -147,4 +147,48 @@ class RabbitAdminControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status", is("NOT_FOUND")));
     }
+
+    @Test
+    void crearBinding_conDatosValidos_retorna201Created() throws Exception {
+        String payload = """
+                {
+                    "destination": "cola.test",
+                    "destinationType": "QUEUE",
+                    "exchange": "exchange.test",
+                    "routingKey": "rk.test"
+                }
+                """;
+
+        mockMvc.perform(post("/api/admin/bindings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status", is("SUCCESS")))
+                .andExpect(jsonPath("$.destination", is("cola.test")))
+                .andExpect(jsonPath("$.exchange", is("exchange.test")))
+                .andExpect(jsonPath("$.routingKey", is("rk.test")));
+
+        verify(rabbitAdminService).crearBinding(any(cl.duoc.pedidos360_backend.admin.dto.CrearBindingRequest.class));
+    }
+
+    @Test
+    void eliminarBinding_conDatosValidos_retorna200Ok() throws Exception {
+        String payload = """
+                {
+                    "destination": "cola.test",
+                    "destinationType": "QUEUE",
+                    "exchange": "exchange.test",
+                    "routingKey": "rk.test"
+                }
+                """;
+
+        mockMvc.perform(delete("/api/admin/bindings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("SUCCESS")))
+                .andExpect(jsonPath("$.destination", is("cola.test")));
+
+        verify(rabbitAdminService).eliminarBinding(any(cl.duoc.pedidos360_backend.admin.dto.CrearBindingRequest.class));
+    }
 }

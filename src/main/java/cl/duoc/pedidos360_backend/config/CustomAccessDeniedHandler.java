@@ -73,8 +73,7 @@ public class CustomAccessDeniedHandler implements AccessDeniedHandler {
                 "[SEGURIDAD - 403 FORBIDDEN] Intento de acceso no autorizado a '{}' [{}] por el usuario '{}'. Motivo: {}",
                 request.getRequestURI(), request.getMethod(), usuarioSub, accessDeniedException.getMessage());
 
-        // Emitir evento de alerta de seguridad hacia Outbox -> RabbitMQ
-        // ('cola.seguridad.alertas')
+        // Persistir alerta en Outbox para publicación hacia RabbitMQ y Kafka.
         try {
             if (outboxService != null) {
                 outboxService.registrarAlertaSeguridad(

@@ -1,5 +1,6 @@
 package cl.duoc.pedidos360_backend.admin.controller;
 
+import cl.duoc.pedidos360_backend.admin.dto.CrearBindingRequest;
 import cl.duoc.pedidos360_backend.admin.dto.CrearColaRequest;
 import cl.duoc.pedidos360_backend.admin.dto.CrearExchangeRequest;
 import cl.duoc.pedidos360_backend.admin.service.RabbitAdminService;
@@ -147,6 +148,43 @@ public class RabbitAdminController {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("status", "SUCCESS");
         response.put("mensaje", "Exchange '" + nombre + "' eliminado exitosamente de RabbitMQ.");
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Endpoint para crear un Binding en RabbitMQ.
+     * HTTP POST /api/admin/bindings
+     */
+    @PostMapping("/bindings")
+    public ResponseEntity<Map<String, Object>> crearBinding(@Valid @RequestBody CrearBindingRequest request) {
+        rabbitAdminService.crearBinding(request);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("status", "SUCCESS");
+        response.put("mensaje", "Binding declarado exitosamente en el clúster RabbitMQ.");
+        response.put("destination", request.getDestination());
+        response.put("destinationType", request.getDestinationType());
+        response.put("exchange", request.getExchange());
+        response.put("routingKey", request.getRoutingKey());
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    /**
+     * Endpoint para eliminar un Binding en RabbitMQ.
+     * HTTP DELETE /api/admin/bindings
+     */
+    @DeleteMapping("/bindings")
+    public ResponseEntity<Map<String, Object>> eliminarBinding(@Valid @RequestBody CrearBindingRequest request) {
+        rabbitAdminService.eliminarBinding(request);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("status", "SUCCESS");
+        response.put("mensaje", "Binding eliminado exitosamente del clúster RabbitMQ.");
+        response.put("destination", request.getDestination());
+        response.put("exchange", request.getExchange());
+        response.put("routingKey", request.getRoutingKey());
+
         return ResponseEntity.ok(response);
     }
 

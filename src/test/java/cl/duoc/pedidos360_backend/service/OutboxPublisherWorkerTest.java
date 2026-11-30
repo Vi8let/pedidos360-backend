@@ -12,16 +12,19 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cl.duoc.pedidos360_backend.model.OutboxEvento;
+import cl.duoc.pedidos360_backend.model.OutboxDestino;
 import cl.duoc.pedidos360_backend.repository.OutboxEventoRepository;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Pageable;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
@@ -46,7 +49,7 @@ class OutboxPublisherWorkerTest {
 
     @Test
     void procesarEventosPendientes_cuandoNoHayEventos_noPublicaNada() {
-        when(outboxRepository.findTop50ByEstadoOrderByCreadoEnAsc("PENDIENTE"))
+        when(outboxRepository.buscarPendientesParaPublicar(eq("PENDIENTE"), eq(OutboxDestino.RABBIT), any(Instant.class), any(Pageable.class)))
                 .thenReturn(Collections.emptyList());
 
         worker.procesarEventosPendientes();
@@ -65,7 +68,7 @@ class OutboxPublisherWorkerTest {
         evento.setEstado("PENDIENTE");
         evento.setReintentos(0);
 
-        when(outboxRepository.findTop50ByEstadoOrderByCreadoEnAsc("PENDIENTE"))
+        when(outboxRepository.buscarPendientesParaPublicar(eq("PENDIENTE"), eq(OutboxDestino.RABBIT), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of(evento));
 
         // Simulamos respuesta ACK en el CorrelationData (argumento 4)
@@ -101,7 +104,7 @@ class OutboxPublisherWorkerTest {
         evento.setEstado("PENDIENTE");
         evento.setReintentos(1);
 
-        when(outboxRepository.findTop50ByEstadoOrderByCreadoEnAsc("PENDIENTE"))
+        when(outboxRepository.buscarPendientesParaPublicar(eq("PENDIENTE"), eq(OutboxDestino.RABBIT), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of(evento));
 
         doThrow(new RuntimeException("Error simulado de conexión con RabbitMQ"))
@@ -131,7 +134,7 @@ class OutboxPublisherWorkerTest {
         evento.setEstado("PENDIENTE");
         evento.setReintentos(0);
 
-        when(outboxRepository.findTop50ByEstadoOrderByCreadoEnAsc("PENDIENTE"))
+        when(outboxRepository.buscarPendientesParaPublicar(eq("PENDIENTE"), eq(OutboxDestino.RABBIT), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of(evento));
 
         doAnswer(invocation -> {
@@ -161,7 +164,7 @@ class OutboxPublisherWorkerTest {
     }
 
     @Test
-    void procesarEventosPendientes_cuandoSuperaMaxReintentos_marcaFallido() {
+    void procesarEventosPendientes_cuandoSuperaUmbral_mantienePendienteYAgendaReintento() {
         OutboxEvento evento = new OutboxEvento();
         evento.setId(UUID.randomUUID());
         evento.setTipoEvento("PRODUCTO_ELIMINADO");
@@ -171,7 +174,7 @@ class OutboxPublisherWorkerTest {
         evento.setEstado("PENDIENTE");
         evento.setReintentos(4); // Al incrementar alcanzará 5 (MAX_REINTENTOS)
 
-        when(outboxRepository.findTop50ByEstadoOrderByCreadoEnAsc("PENDIENTE"))
+        when(outboxRepository.buscarPendientesParaPublicar(eq("PENDIENTE"), eq(OutboxDestino.RABBIT), any(Instant.class), any(Pageable.class)))
                 .thenReturn(List.of(evento));
 
         doThrow(new RuntimeException("Broker no disponible repetidamente"))
@@ -186,7 +189,8 @@ class OutboxPublisherWorkerTest {
         worker.procesarEventosPendientes();
 
         assertEquals(5, evento.getReintentos());
-        assertEquals("FALLIDO", evento.getEstado());
+        assertEquals("PENDIENTE", evento.getEstado());
+        assertEquals(80, evento.getProximoIntentoEn().getEpochSecond() - Instant.now().getEpochSecond(), 1);
         verify(outboxRepository).save(evento);
     }
 }
