@@ -22,13 +22,13 @@ import org.springframework.kafka.config.TopicBuilder;
 @Configuration
 public class KafkaConfig {
 
-    @Value("${spring.kafka.bootstrap-servers:localhost:9094}")
+    @Value("${spring.kafka.bootstrap-servers:localhost:9094,localhost:9095,localhost:9096}")
     private String bootstrapServers;
 
     @Value("${app.kafka.partitions:3}")
     private int partitions;
 
-    @Value("${app.kafka.replication-factor:1}")
+    @Value("${app.kafka.replication-factor:3}")
     private short replicationFactor;
 
     // =========================================================================
@@ -40,6 +40,7 @@ public class KafkaConfig {
         return TopicBuilder.name(topic)
                 .partitions(partitions)
                 .replicas(replicationFactor)
+                .config(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, String.valueOf(Math.max(1, replicationFactor - 1)))
                 .config(TopicConfig.RETENTION_MS_CONFIG, "604800000") // 7 días de retención
                 .config(TopicConfig.CLEANUP_POLICY_CONFIG, TopicConfig.CLEANUP_POLICY_DELETE)
                 .build();
@@ -51,6 +52,7 @@ public class KafkaConfig {
         return TopicBuilder.name(topic + KafkaNames.DEAD_LETTER_SUFFIX)
                 .partitions(partitions)
                 .replicas(replicationFactor)
+                .config(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, String.valueOf(Math.max(1, replicationFactor - 1)))
                 .config(TopicConfig.RETENTION_MS_CONFIG, "604800000")
                 .config(TopicConfig.CLEANUP_POLICY_CONFIG, TopicConfig.CLEANUP_POLICY_DELETE)
                 .build();
@@ -65,6 +67,7 @@ public class KafkaConfig {
         return TopicBuilder.name(topic)
                 .partitions(partitions)
                 .replicas(replicationFactor)
+                .config(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, String.valueOf(Math.max(1, replicationFactor - 1)))
                 .config(TopicConfig.RETENTION_MS_CONFIG, "604800000") // 7 días de retención
                 .config(TopicConfig.CLEANUP_POLICY_CONFIG, TopicConfig.CLEANUP_POLICY_DELETE)
                 .build();
@@ -76,6 +79,7 @@ public class KafkaConfig {
         return TopicBuilder.name(topic + KafkaNames.DEAD_LETTER_SUFFIX)
                 .partitions(partitions)
                 .replicas(replicationFactor)
+                .config(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, String.valueOf(Math.max(1, replicationFactor - 1)))
                 .config(TopicConfig.RETENTION_MS_CONFIG, "604800000")
                 .config(TopicConfig.CLEANUP_POLICY_CONFIG, TopicConfig.CLEANUP_POLICY_DELETE)
                 .build();

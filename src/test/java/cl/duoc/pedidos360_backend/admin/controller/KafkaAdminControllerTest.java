@@ -48,7 +48,7 @@ class KafkaAdminControllerTest {
                 {
                     "nombre": "pedidos.eventos.v2",
                     "particiones": 3,
-                    "replicas": 1
+                    "replicas": 3
                 }
                 """;
 

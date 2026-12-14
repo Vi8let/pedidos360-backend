@@ -2,8 +2,8 @@
 
 > **Asignatura:** Desarrollo Cloud Native I (DSY1107) — Duoc UC  
 > **Documento:** Especificación Arquitectónica y Auditoría Técnica Definitiva (EP3 / EP4)  
-> **Estado del Repositorio (27-Nov-2026):** Backend Spring Boot con CRUD PostgreSQL, OAuth2 Resource Server, RBAC y Transactional Outbox. Altas, modificaciones y eliminaciones se publican solo en RabbitMQ; las alertas 403 se publican solo en Kafka.
-> **Consumidor:** `pedidos360-consumer` procesa CRUD desde RabbitMQ y alertas 403 desde Kafka, sin duplicar eventos entre brokers.
+> **Estado del Repositorio:** Backend Spring Boot con CRUD PostgreSQL, OAuth2 Resource Server, RBAC y Transactional Outbox de doble camino: las mutaciones CRUD se publican en RabbitMQ (`cola.auditoria.inventario`, `cola.auditoria.eliminaciones`) y en Kafka (`pedidos.ordenes.stream.v1`), y las alertas 403 se publican en Kafka (`pedidos.seguridad.alertas.v1`).
+> **Consumidor:** `pedidos360-consumer` procesa RabbitMQ y los dos tópicos de Kafka (`pedidos360-analitica-group` y `pedidos360-seguridad-group`) de forma independiente.
 
 ---
 
@@ -49,7 +49,7 @@ CREATE TABLE pedidos (
 );
 ```
 
-Las marcas temporales de trazabilidad pertenecen al dominio de auditoría y se gestionan en `outbox_eventos`, `auditoria_inventario`, `historico_bajas`, `auditoria_seguridad` y `rabbit_mensajes_fallidos`.
+Las marcas temporales de trazabilidad pertenecen al dominio de auditoría y se gestionan en `outbox_eventos`, `auditoria_inventario`, `historico_bajas`, `auditoria_seguridad`, `auditoria_ordenes_kafka` y `rabbit_mensajes_fallidos`.
 
 ### 4. Endpoints REST Existentes (`/api/pedidos`)
 
@@ -124,6 +124,8 @@ Se utiliza **PostgreSQL 16 en Docker**, separando responsabilidades:
 │  - pedidos (Catálogo)    │  - auditoria_inventario     │
 │  - outbox_eventos        │  - historico_bajas          │
 │    (Garantía de entrega) │  - auditoria_seguridad      │
+│                          │  - auditoria_ordenes_kafka  │
+│                          │  - rabbit_mensajes_fallidos │
 └──────────────────────────┴─────────────────────────────┘
 ```
 
@@ -171,11 +173,11 @@ En sistemas distribuidos **no existe la "cero pérdida absoluta" de eventos** an
                                       └── destino = RABBIT (CRUD)
                                           └── confirma antes de PUBLICADO
                                     [ KafkaOutboxPublisherWorker ]
-                                      └── destino = KAFKA (solo 403)
+                                      └── destino = KAFKA (CRUD -> stream + 403 -> alertas)
                                           └── confirma antes de PUBLICADO
 ```
 
-El campo `destino` enruta cada fila Outbox a un único broker. Cada acción genera una sola fila: CRUD va a RabbitMQ y 403 a Kafka. Las filas Kafka de tipo CRUD que hubieran quedado pendientes de la versión anterior se marcan `OMITIDO` sin publicar para evitar duplicados. Las filas históricas mantienen `RABBIT` por defecto.
+El campo `destino` enruta cada fila Outbox al broker correspondiente sin cruzar responsabilidades. Al crear, modificar o dar de baja un producto, `OutboxService` registra una fila `RABBIT` (auditoría operativa en `auditoria_inventario` / `historico_bajas`) y una fila `KAFKA` hacia `pedidos.ordenes.stream.v1` (streaming analítico en `auditoria_ordenes_kafka`), cada una con su propio `eventoId` UUID. Las alertas 403 registran una fila `KAFKA` hacia `pedidos.seguridad.alertas.v1`. El consumer deduplica por `eventoId` en cada tabla.
 
 1. **Confirmación RabbitMQ:** `mandatory=true` y `ReturnsCallback` evitan marcar como publicado un mensaje sin ruta.
 2. **Confirmación Kafka:** El Outbox espera el resultado de `KafkaTemplate.send` antes de marcar `PUBLICADO`; fallos dejan el evento `PENDIENTE` y agendan reintentos automáticos con backoff exponencial hasta que Kafka vuelva.
@@ -210,7 +212,7 @@ Incluso tras desaparecer el registro de la tabla `pedidos`, los datos quedan ín
 
 ### 4. Topología RabbitMQ: Exchanges, Routing Keys, Colas y DLQ
 
-RabbitMQ recibe exclusivamente altas, modificaciones y eliminaciones. Kafka recibe exclusivamente alertas 403. La cola RabbitMQ de seguridad se conserva por compatibilidad con la topología previa, pero su listener está deshabilitado por defecto y no recibe nuevas alertas.
+RabbitMQ recibe altas, modificaciones y eliminaciones para auditoría operativa e histórico de bajas. La cola RabbitMQ de seguridad se conserva por compatibilidad con la topología de 3 colas y 3 DLQs, aunque su listener está deshabilitado por defecto porque las alertas 403 viajan por Kafka. En paralelo, Kafka recibe tanto el streaming de órdenes (`pedidos.ordenes.stream.v1`) como las alertas 403 (`pedidos.seguridad.alertas.v1`).
 
 ```
                                   [ EVENTO EN BACKEND ]
@@ -262,13 +264,13 @@ RabbitMQ recibe exclusivamente altas, modificaciones y eliminaciones. Kafka reci
 | **`cola.auditoria.eliminaciones`** | `x-dead-letter-exchange: pedidos.dlx`<br>`x-dead-letter-routing-key: dlq.auditoria.eliminaciones` | `bajas.producto.eliminado`                                       | `cola.auditoria.eliminaciones.dlq` | `pedidos.dlx` ➔ `dlq.auditoria.eliminaciones` |
 | **`cola.seguridad.alertas`**       | `x-dead-letter-exchange: pedidos.dlx`<br>`x-dead-letter-routing-key: dlq.seguridad.alertas`       | `seguridad.acceso_denegado`                                      | `cola.seguridad.alertas.dlq`       | `pedidos.dlx` ➔ `dlq.seguridad.alertas`       |
 
-#### Topic Kafka de seguridad
+#### Tópicos Kafka (Streaming de Órdenes y Seguridad)
 
-- `pedidos.seguridad.alertas.v1` recibe alertas 403; la clave Kafka es el usuario.
-- El consumer valida el UUID `eventoId` y persiste en `auditoria_seguridad`.
-- El topic y su DLT `.DLT` tienen 3 particiones, retención de 7 días y cleanup `delete`; el broker de desarrollo usa réplica 1.
-- Reintentos Kafka: dos reintentos con pausa de 1 s; errores permanentes o agotados pasan al DLT del topic de origen.
-- KRaft local de un nodo; no representa una configuración de alta disponibilidad.
+- `pedidos.ordenes.stream.v1` recibe altas, modificaciones y eliminaciones (`PedidoEventoKafkaDTO`) usando el ID del producto como clave; consumido por `pedidos360-analitica-group` hacia `auditoria_ordenes_kafka`.
+- `pedidos.seguridad.alertas.v1` recibe alertas 403 (`AlertaSeguridadKafkaDTO`) usando el usuario (`sub`) como clave; consumido por `pedidos360-seguridad-group` hacia `auditoria_seguridad`.
+- Ambos tópicos y sus `.DLT` tienen 3 particiones, factor de replicación 3 (`min.insync.replicas=2`), retención de 7 días (`604800000` ms) y cleanup `delete`.
+- Reintentos Kafka: dos reintentos con pausa de 1 s (`FixedBackOff(1000L, 2L)`); errores permanentes o agotados pasan al `.DLT` del tópico de origen.
+- Infraestructura Compose: ensemble de 3 nodos Zookeeper (`zookeeper1`..`3`) + 3 brokers Kafka (`kafka1`..`3`) con imágenes `confluentinc/cp-zookeeper:7.5.3` / `cp-kafka:7.5.3` + `Kafka-UI`.
 
 #### ¿Cómo opera el desvío a DLQ con `basicNack`?
 
@@ -321,11 +323,12 @@ npm start
 
 En Windows se puede usar `mvnw.cmd` en lugar de `./mvnw`. El frontend de desarrollo usa `http://localhost:8888/api/pedidos`; la URL productiva de AWS permanece en el environment de producción y no forma parte de esta configuración local.
 
-El consumidor registra en `auditoria_db.rabbit_mensajes_fallidos` el payload y el motivo detallado antes de enviar el NACK; el listener de DLQ añade los metadatos de RabbitMQ. En Kafka, los mensajes fallidos se retienen en el DLT correspondiente. Los fallos de publicación de ambos brokers permanecen `PENDIENTE` en Outbox y reciben reintentos automáticos con backoff exponencial hasta recuperar la conexión; no se marcan como terminales tras un número fijo de intentos. Para una instalación local, `KAFKA_BOOTSTRAP_SERVERS` usa `localhost:9094`.
+El consumidor registra en `auditoria_db.rabbit_mensajes_fallidos` el payload y el motivo detallado antes de enviar el NACK; el listener de DLQ añade los metadatos de RabbitMQ. En Kafka, los mensajes fallidos se retienen en el DLT correspondiente. Los fallos de publicación de ambos brokers permanecen `PENDIENTE` en Outbox y reciben reintentos automáticos con backoff exponencial hasta recuperar la conexión; no se marcan como terminales tras un número fijo de intentos. Para una instalación local, `KAFKA_BOOTSTRAP_SERVERS` usa `localhost:9094,localhost:9095,localhost:9096`.
 
 Para comprobar los topics Kafka locales:
 
 ```bash
-docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
-docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic pedidos.seguridad.alertas.v1.DLT --from-beginning
+docker compose exec -T kafka1 kafka-topics --bootstrap-server kafka1:9092 --list
+docker compose exec -T kafka1 kafka-topics --bootstrap-server kafka1:9092 --describe --topic pedidos.ordenes.stream.v1
+docker compose exec -T kafka1 kafka-console-consumer --bootstrap-server kafka1:9092 --topic pedidos.seguridad.alertas.v1.DLT --from-beginning
 ```

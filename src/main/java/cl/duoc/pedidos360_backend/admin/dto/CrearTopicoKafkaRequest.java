@@ -29,7 +29,7 @@ public class CrearTopicoKafkaRequest {
 
     @Min(value = 1, message = "El factor de replicación mínimo es 1.")
     @Max(value = 10, message = "El factor de replicación máximo es 10.")
-    private short replicas = 1;
+    private short replicas = 3;
 
     private Map<String, String> configs = Collections.emptyMap();
 

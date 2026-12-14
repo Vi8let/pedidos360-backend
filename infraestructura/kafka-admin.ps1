@@ -1,4 +1,4 @@
-# =============================================================================
+﻿# =============================================================================
 # Script de Infraestructura para Administración Replicable de Kafka (Indicador 9)
 # Compatible con confluentinc/cp-kafka (comandos kafka-topics, kafka-configs,
 # kafka-consumer-groups en /usr/bin).
@@ -26,7 +26,7 @@ param (
     [int]$Particiones = 3,
 
     [Parameter(Mandatory=$false)]
-    [int]$Replicas = 1,
+    [int]$Replicas = 3,
 
     [Parameter(Mandatory=$false)]
     [string]$ConfigClave = "retention.ms",
@@ -38,10 +38,10 @@ param (
     [string]$Grupo = "pedidos360-analitica-group",
 
     [Parameter(Mandatory=$false)]
-    [string]$Contenedor = "pedidos360-kafka",
+    [string]$Contenedor = "pedidos360-kafka1",
 
     [Parameter(Mandatory=$false)]
-    [string]$Bootstrap = "kafka:9092"
+    [string]$Bootstrap = "kafka1:9092,kafka2:9092,kafka3:9092"
 )
 
 Write-Host "=== GESTIÓN DE INFRAESTRUCTURA KAFKA: $Accion ===" -ForegroundColor Cyan
